@@ -13,7 +13,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.linear_model import LogisticRegression, RidgeClassifier
 from sklearn.dummy import DummyClassifier
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, make_scorer
 
 NUMERIC_FEATURES = ["tenure", "monthly_charges", "total_charges",
                     "num_support_calls", "senior_citizen",
@@ -75,7 +75,7 @@ def define_models():
     #   5. "Dummy_stratified" — DummyClassifier(strategy='stratified', random_state=42)
     models = {
         "LogReg_default": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", LogisticRegression(class_weight="balanced", max_iter=2000, random_state=42))]),
-        "LogReg_L1": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", LogisticRegression(C=0.1, penalty='l1', solver='saga', class_weight="balanced", max_iter=2000, random_state=42))]),
+        "LogReg_L1": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", LogisticRegression(C=0.1, solver='saga', l1_ratio=1.0, class_weight="balanced", max_iter=2000, random_state=42))]),
         "RidgeClassifier": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", RidgeClassifier(class_weight="balanced", random_state=42))]),
         "Dummy_most_frequent": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", DummyClassifier(strategy='most_frequent'))]),
         "Dummy_stratified": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", DummyClassifier(strategy='stratified', random_state=42))])
@@ -102,6 +102,13 @@ def evaluate_models(models, X, y, cv=5, random_state=42):
     
     cv_splitter = StratifiedKFold(n_splits=cv, shuffle=True, random_state=random_state)
 
+    scoring = {
+        "accuracy": "accuracy",
+        "precision": make_scorer(precision_score, zero_division=0),
+        "recall": "recall",
+        "f1": "f1",
+    }
+
     results = []
     for name, model in models.items():
         scores = cross_validate(
@@ -109,7 +116,7 @@ def evaluate_models(models, X, y, cv=5, random_state=42):
             X,
             y,
             cv=cv_splitter,
-            scoring=['accuracy', 'precision', 'recall', 'f1'],
+            scoring=scoring,
             return_train_score=True
         )
         results.append({
