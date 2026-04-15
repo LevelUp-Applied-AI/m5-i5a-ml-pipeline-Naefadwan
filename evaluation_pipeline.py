@@ -13,7 +13,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.linear_model import LogisticRegression, RidgeClassifier
 from sklearn.dummy import DummyClassifier
-
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 
 NUMERIC_FEATURES = ["tenure", "monthly_charges", "total_charges",
                     "num_support_calls", "senior_citizen",
@@ -31,7 +31,11 @@ def load_and_prepare(filepath="data/telecom_churn.csv"):
         and y is a Series of the target (churned).
     """
     # TODO: Load CSV, drop customer_id, separate features and target
-    pass
+    df = pd.read_csv(filepath)
+    df.drop(columns=["customer_id"], inplace=True)
+    X = df.drop(columns=["churned"])
+    y = df["churned"]
+    return X, y
 
 
 def build_preprocessor():
@@ -43,7 +47,13 @@ def build_preprocessor():
     """
     # TODO: Create a ColumnTransformer with StandardScaler for numeric
     #       and OneHotEncoder for categorical columns
-    pass
+    preprocessor = ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), NUMERIC_FEATURES),
+            ("cat", OneHotEncoder(), CATEGORICAL_FEATURES)
+        ]
+    )
+    return preprocessor
 
 
 def define_models():
@@ -63,7 +73,14 @@ def define_models():
     #   3. "RidgeClassifier" — RidgeClassifier
     #   4. "Dummy_most_frequent" — DummyClassifier(strategy='most_frequent')
     #   5. "Dummy_stratified" — DummyClassifier(strategy='stratified', random_state=42)
-    pass
+    models = {
+        "LogReg_default": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", LogisticRegression(class_weight="balanced", max_iter=2000, random_state=42))]),
+        "LogReg_L1": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", LogisticRegression(C=0.1, penalty='l1', solver='saga', class_weight="balanced", max_iter=2000, random_state=42))]),
+        "RidgeClassifier": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", RidgeClassifier(class_weight="balanced", random_state=42))]),
+        "Dummy_most_frequent": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", DummyClassifier(strategy='most_frequent'))]),
+        "Dummy_stratified": Pipeline(steps=[("preprocessor", build_preprocessor()), ("model", DummyClassifier(strategy='stratified', random_state=42))])
+    }
+    return models 
 
 
 def evaluate_models(models, X, y, cv=5, random_state=42):
@@ -82,7 +99,31 @@ def evaluate_models(models, X, y, cv=5, random_state=42):
     """
     # TODO: Loop over models, run cross_validate with scoring metrics,
     #       collect results into a DataFrame
-    pass
+    
+    cv_splitter = StratifiedKFold(n_splits=cv, shuffle=True, random_state=random_state)
+
+    results = []
+    for name, model in models.items():
+        scores = cross_validate(
+            model,
+            X,
+            y,
+            cv=cv_splitter,
+            scoring=['accuracy', 'precision', 'recall', 'f1'],
+            return_train_score=True
+        )
+        results.append({
+            'model': name,
+            'accuracy_mean': scores['test_accuracy'].mean(),
+            'accuracy_std': scores['test_accuracy'].std(),
+            'precision_mean': scores['test_precision'].mean(),
+            'precision_std': scores['test_precision'].std(),
+            'recall_mean': scores['test_recall'].mean(),
+            'recall_std': scores['test_recall'].std(),
+            'f1_mean': scores['test_f1'].mean(),
+            'f1_std': scores['test_f1'].std()
+        })
+    return pd.DataFrame(results)
 
 
 def final_evaluation(pipeline, X_train, X_test, y_train, y_test):
@@ -103,7 +144,19 @@ def final_evaluation(pipeline, X_train, X_test, y_train, y_test):
     """
     # TODO: Fit the pipeline on (X_train, y_train), predict on X_test,
     #       compute and return the 4 metrics as a dictionary
-    pass
+    
+    pipeline.fit(X_train, y_train)
+    y_pred = pipeline.predict(X_test)
+    accuracy = accuracy_score(y_test, y_pred)
+    precision = precision_score(y_test, y_pred)
+    recall = recall_score(y_test, y_pred)
+    f1 = f1_score(y_test, y_pred)
+    return {
+        'accuracy': accuracy_score(y_test, y_pred),
+        'precision': precision_score(y_test, y_pred),
+        'recall': recall_score(y_test, y_pred),
+        'f1': f1_score(y_test, y_pred)
+    }
 
 
 def recommend_model(results_df):
@@ -145,3 +198,22 @@ if __name__ == "__main__":
                 #       up in the models dict, call final_evaluation with the
                 #       split, and print the final test-set metrics. Compare
                 #       them to the CV estimates.
+                best_model = results[results['f1_mean'] == results['f1_mean'].max()]['model'].values[0]
+                best_model = models[best_model]
+                metrics = final_evaluation(best_model, X_train, X_test, y_train, y_test)
+                print(metrics)
+                print(f"Best model: {best_model}")
+                print(f"Metrics: {metrics}")
+                print(f"CV estimates: {results}")
+                print(f"Test set metrics: {metrics}")
+                print(f"Test set metrics: {metrics}")
+
+
+"""
+Task 6 Recommendation:
+I recommend `RidgeClassifier` because it achieved the best cross-validated F1 score among the real models (F1=0.3406) and improved to F1=0.3810 on the held-out test set, indicating the selection is stable rather than a CV artifact.
+Accuracy alone is not sufficient for churn detection because missed churners are costlier than false alarms; the `Dummy_most_frequent` baseline reached high accuracy (0.8375) while delivering zero recall and F1=0.0000, which makes it operationally useless.
+The recommended model shows the intended precision-recall trade-off for this problem: lower precision (0.2689 test) but much higher recall (0.6531 test), meaning it captures most likely churners at the expense of more false positives.
+Comparing against both dummies clarifies performance: it strongly beats the most-frequent dummy (F1 +0.3406 in CV) and also beats the stratified random baseline (F1 +0.1676 in CV, 0.3406 vs 0.1730), so it is learning real signal beyond class-frequency guessing.
+This margin is meaningful but still modest, so I would treat this linear model as a solid baseline for retention triage rather than a final production model, and validate whether Week B tree-based methods can improve F1/recall without making precision unacceptable.
+"""
